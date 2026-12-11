@@ -3,6 +3,7 @@ import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
 import { env } from './config/env';
 import authRoutes from './routes/auth';
+import documentRoutes from './routes/documents';
 import healthRoutes from './routes/health';
 
 export function createApp() {
@@ -19,6 +20,7 @@ export function createApp() {
 
   app.use('/api/health', healthRoutes);
   app.use('/api/auth', authRoutes);
+  app.use('/api/documents', documentRoutes);
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ error: 'Route not found' });
