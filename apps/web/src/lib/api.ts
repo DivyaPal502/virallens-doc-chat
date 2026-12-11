@@ -5,6 +5,39 @@ export interface User {
   createdAt: string;
 }
 
+export interface DocumentItem {
+  id: string;
+  documentGroupId: string;
+  filename: string;
+  mimeType: string;
+  fileSize: number;
+  version: number;
+  isActive: boolean;
+  status: 'processing' | 'ready' | 'failed';
+  summary: string | null;
+  pageCount: number | null;
+  chunkCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DocumentDetail extends DocumentItem {
+  versions: Array<{
+    id: string;
+    filename: string;
+    version: number;
+    isActive: boolean;
+    createdAt: string;
+  }>;
+  chunks: Array<{
+    id: string;
+    pageNumber: number;
+    chunkIndex: number;
+    content: string;
+    hasTable: boolean;
+  }>;
+}
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 export class ApiError extends Error {
@@ -18,11 +51,12 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
     credentials: 'include',
     headers: {
-      'Content-Type': 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...(init?.headers ?? {}),
     },
   });
@@ -58,5 +92,35 @@ export const authApi = {
     return request<{ user: User }>('/api/auth/me', {
       method: 'GET',
     });
+  },
+};
+
+export const documentsApi = {
+  list() {
+    return request<{ documents: DocumentItem[] }>('/api/documents', {
+      method: 'GET',
+    });
+  },
+  get(id: string) {
+    return request<{ document: DocumentDetail }>(`/api/documents/${id}`, {
+      method: 'GET',
+    });
+  },
+  upload(file: File, replaceDocumentId?: string) {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (replaceDocumentId) {
+      formData.append('replaceDocumentId', replaceDocumentId);
+    }
+    return request<{ document: DocumentItem }>('/api/documents/upload', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+  remove(id: string) {
+    return request<{ deletedId: string; deletedVersionsCount: number; deletedFilesCount: number }>(
+      `/api/documents/${id}`,
+      { method: 'DELETE' }
+    );
   },
 };
