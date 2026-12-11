@@ -38,6 +38,33 @@ export interface DocumentDetail extends DocumentItem {
   }>;
 }
 
+export interface Citation {
+  chunkId: string;
+  documentId: string;
+  filename: string;
+  version: number;
+  pageNumber: number;
+  snippet: string;
+  hasTable: boolean;
+}
+
+export interface ConversationItem {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  citations: Citation[];
+  abstained: boolean;
+  createdAt: string;
+}
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 export class ApiError extends Error {
@@ -122,5 +149,34 @@ export const documentsApi = {
       `/api/documents/${id}`,
       { method: 'DELETE' }
     );
+  },
+};
+
+export const chatApi = {
+  listConversations() {
+    return request<{ conversations: ConversationItem[] }>('/api/chat/conversations', {
+      method: 'GET',
+    });
+  },
+  getMessages(conversationId: string) {
+    return request<{ messages: ChatMessage[] }>(
+      `/api/chat/conversations/${conversationId}/messages`,
+      { method: 'GET' }
+    );
+  },
+  deleteConversation(conversationId: string) {
+    return request<{ deletedId: string }>(`/api/chat/conversations/${conversationId}`, {
+      method: 'DELETE',
+    });
+  },
+  ask(payload: { question: string; conversationId?: string; documentIds?: string[] }) {
+    return request<{
+      conversation: ConversationItem;
+      userMessage: ChatMessage;
+      assistantMessage: ChatMessage;
+    }>('/api/chat/ask', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };
