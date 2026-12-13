@@ -218,35 +218,31 @@ function extractFocusedLines(question: string, content: string): string {
   if (lines.length === 0) return '';
 
   if (isSummaryQuestion(question)) {
-    return lines.slice(0, 6).join('\n');
+    return lines.slice(0, 4).join('\n');
   }
 
   const terms = extractSearchTerms(question);
   if (terms.length === 0) {
-    return lines.slice(0, 4).join('\n');
-  }
-
-  const scoredLines = lines.map((line, index) => {
-    const lower = line.toLowerCase();
-    const hits = terms.filter((t) => lower.includes(t)).length;
-    return { line, index, hits };
-  });
-
-  const maxHits = Math.max(...scoredLines.map((s) => s.hits), 0);
-  if (maxHits === 0) {
     return lines.slice(0, 3).join('\n');
   }
 
-  const pickedIndexes = new Set<number>();
-  for (const item of scoredLines) {
-    if (item.hits > 0 && item.hits >= Math.max(1, maxHits - 1)) {
-      pickedIndexes.add(item.index);
-      // Include immediate neighboring line for label/value pairs (e.g., heading + value)
-      if (item.index + 1 < lines.length && !lines[item.index + 1].startsWith('|')) {
-        pickedIndexes.add(item.index + 1);
-      }
-    }
+  const scoredLines = lines
+    .map((line, index) => {
+      const isSeparator = /^\|[\s\-|:]+\|$/.test(line);
+      const lower = line.toLowerCase();
+      const hits = isSeparator ? 0 : terms.filter((t) => lower.includes(t)).length;
+      return { line, index, hits };
+    })
+    .filter((s) => s.hits > 0)
+    .sort((a, b) => b.hits - a.hits || a.index - b.index);
+
+  if (scoredLines.length === 0) {
+    return lines.slice(0, 2).join('\n');
   }
+
+  const pickedIndexes = new Set<number>(
+    scoredLines.slice(0, 3).map((item) => item.index)
+  );
 
   // If a Markdown table row matched, also include its table header row (first 2 lines)
   const sortedIndexes = [...pickedIndexes].sort((a, b) => a - b);
@@ -258,7 +254,7 @@ function extractFocusedLines(question: string, content: string): string {
 
   return [...pickedIndexes]
     .sort((a, b) => a - b)
-    .slice(0, 8)
+    .slice(0, 5)
     .map((idx) => lines[idx])
     .join('\n');
 }
