@@ -32,22 +32,56 @@ const MAX_RETRIEVED_CHUNKS = 8;
 const RRF_K = 60;
 const MIN_VECTOR_SIMILARITY = 0.28;
 
-function extractSearchTerms(question: string): string[] {
-  const stopWords = new Set([
-    'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'can', 'did', 'do', 'does',
-    'for', 'from', 'how', 'in', 'is', 'it', 'me', 'my', 'of', 'on', 'or', 'our',
-    'please', 'tell', 'that', 'the', 'their', 'this', 'to', 'was', 'what', 'when',
-    'where', 'which', 'who', 'why', 'will', 'with', 'you', 'your',
-  ]);
+const STOP_WORDS = new Set([
+  'a', 'about', 'across', 'all', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'by',
+  'can', 'did', 'do', 'does', 'document', 'documents', 'file', 'files', 'for', 'from',
+  'give', 'how', 'in', 'is', 'it', 'me', 'my', 'of', 'on', 'or', 'our', 'pdf', 'please',
+  'tell', 'that', 'the', 'their', 'this', 'to', 'uploaded', 'was', 'what', 'when',
+  'where', 'which', 'who', 'why', 'will', 'with', 'you', 'your',
+]);
 
-  const tokens = question
+const SUMMARY_INTENT_PATTERN =
+  /\b(summarize|summary|overview|key\s+points|what\s+is\s+(in|inside)\s+(this|my|the)\s+(doc|document|file))\b/i;
+
+export function isSummaryQuestion(question: string): boolean {
+  return SUMMARY_INTENT_PATTERN.test(question);
+}
+
+export function extractSearchTerms(question: string): string[] {
+  const normalized = question
     .toLowerCase()
-    .replace(/[^a-z0-9$.%-]+/g, ' ')
+    .replace(/['’]s\b/g, '')
+    .replace(/[^a-z0-9$.%-]+/g, ' ');
+
+  const tokens = normalized
     .split(/\s+/)
     .map((t) => t.replace(/^[.,]+|[.,]+$/g, ''))
-    .filter((t) => t.length >= 2 && !stopWords.has(t));
+    .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
 
   return [...new Set(tokens)];
+}
+
+export function computeLexicalMatchStats(
+  question: string,
+  content: string
+): { ratio: number; matchedCount: number; totalTerms: number } {
+  const terms = extractSearchTerms(question);
+  if (terms.length === 0) {
+    return { ratio: 0, matchedCount: 0, totalTerms: 0 };
+  }
+
+  const lower = content.toLowerCase();
+  let matchedCount = 0;
+  for (const term of terms) {
+    if (lower.includes(term)) {
+      matchedCount += 1;
+    }
+  }
+  return {
+    ratio: matchedCount / terms.length,
+    matchedCount,
+    totalTerms: terms.length,
+  };
 }
 
 /**
@@ -55,22 +89,13 @@ function extractSearchTerms(question: string): string[] {
  * and table cells match reliably even when stemming or embeddings miss.
  */
 export function computeLexicalOverlap(question: string, content: string): number {
-  const terms = extractSearchTerms(question);
-  if (terms.length === 0) return 0;
-
-  const lower = content.toLowerCase();
-  let matched = 0;
-  for (const term of terms) {
-    if (lower.includes(term)) {
-      matched += 1;
-    }
-  }
-  return matched / terms.length;
+  return computeLexicalMatchStats(question, content).ratio;
 }
 
 /**
  * Ranks candidate chunks using Reciprocal Rank Fusion over vector similarity
- * and lexical/FTS relevance, rejecting weak matches below threshold.
+ * and lexical/FTS relevance, rejecting weak partial matches so unanswerable
+ * questions abstain rather than returning irrelevant chunks.
  */
 export function rankHybridCandidates(
   question: string,
@@ -90,22 +115,35 @@ export function rankHybridCandidates(
 ): RetrievedChunk[] {
   if (candidates.length === 0) return [];
 
+  const summaryMode = isSummaryQuestion(question);
+
   const enriched = candidates.map((c) => {
-    const overlap = computeLexicalOverlap(question, c.content);
+    const stats = computeLexicalMatchStats(question, c.content);
     const fts = Math.max(0, c.ftsScore ?? 0);
-    const lexicalScore = Math.max(overlap, Math.min(1, fts));
+    const lexicalScore = Math.max(stats.ratio, Math.min(1, fts));
     const vectorScore = c.vectorScore ?? 0;
     return {
       ...c,
+      stats,
       vectorScore,
       lexicalScore,
     };
   });
 
-  // Filter out candidates that have neither meaningful semantic similarity nor lexical overlap
-  const relevant = enriched.filter(
-    (c) => c.vectorScore >= MIN_VECTOR_SIMILARITY || c.lexicalScore >= 0.2
-  );
+  const relevant = enriched.filter((c) => {
+    if (summaryMode) return true;
+    if (c.vectorScore >= MIN_VECTOR_SIMILARITY) return true;
+
+    // Require strong multi-term lexical agreement when no semantic embedding matches,
+    // so a single coincidental entity name does not trigger a false-positive match.
+    if (c.stats.totalTerms >= 3) {
+      return c.stats.matchedCount >= 2 && c.stats.ratio >= 0.45;
+    }
+    if (c.stats.totalTerms >= 1) {
+      return c.stats.matchedCount >= 1 && c.stats.ratio >= 0.5;
+    }
+    return c.lexicalScore >= 0.45;
+  });
 
   if (relevant.length === 0) return [];
 
@@ -130,11 +168,21 @@ export function rankHybridCandidates(
       (vRank ? 1 / (RRF_K + vRank) : 0) +
       (lRank ? 1 / (RRF_K + lRank) : 0) +
       c.vectorScore * 0.02 +
-      c.lexicalScore * 0.02;
+      c.lexicalScore * 0.02 +
+      (summaryMode ? 0.001 : 0);
 
     return {
-      ...c,
+      chunkId: c.chunkId,
+      documentId: c.documentId,
+      filename: c.filename,
+      version: c.version,
+      pageNumber: c.pageNumber,
+      chunkIndex: c.chunkIndex,
+      content: c.content,
+      hasTable: c.hasTable,
       score: Number(rrf.toFixed(6)),
+      vectorScore: c.vectorScore,
+      lexicalScore: c.lexicalScore,
     };
   });
 
@@ -154,6 +202,7 @@ export async function retrieveRelevantChunks(
   const trimmedQuestion = question.trim();
   if (!trimmedQuestion) return [];
 
+  const summaryMode = isSummaryQuestion(trimmedQuestion);
   const [queryEmbedding] = await generateEmbeddings([trimmedQuestion]);
   const vectorLiteral = queryEmbedding ? `[${queryEmbedding.join(',')}]` : null;
   const hasDocFilter = Boolean(documentIds && documentIds.length > 0);
@@ -166,6 +215,7 @@ export async function retrieveRelevantChunks(
     vectorLiteral,
     hasDocFilter ? documentIds : null,
     ilikePatterns.length > 0 ? ilikePatterns : ['%__no_match__%'],
+    summaryMode,
   ];
 
   const sql = `
@@ -192,7 +242,8 @@ export async function retrieveRelevantChunks(
       AND d.status = 'ready'
       AND ($4::uuid[] IS NULL OR d.id = ANY($4::uuid[]))
       AND (
-        ($3::vector IS NOT NULL AND c.embedding IS NOT NULL)
+        $6::boolean = TRUE
+        OR ($3::vector IS NOT NULL AND c.embedding IS NOT NULL)
         OR c.content_tsv @@ websearch_to_tsquery('english', $2)
         OR c.content ILIKE ANY($5::text[])
       )
@@ -204,7 +255,9 @@ export async function retrieveRelevantChunks(
         END,
         0
       ) DESC,
-      ts_rank_cd(c.content_tsv, websearch_to_tsquery('english', $2)) DESC
+      ts_rank_cd(c.content_tsv, websearch_to_tsquery('english', $2)) DESC,
+      c.page_number ASC,
+      c.chunk_index ASC
     LIMIT 32
   `;
 

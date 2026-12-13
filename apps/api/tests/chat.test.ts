@@ -77,6 +77,25 @@ describe('Phase 3 — Hybrid ranking, prompt injection detection, and grounding'
     assert.equal(ranked.length, 0);
   });
 
+  it('abstains when only a single entity name matches an unrelated multi-term question', () => {
+    const ranked = rankHybridCandidates("What is Divya's favorite ice cream flavor?", [
+      {
+        chunkId: 'c-name-only',
+        documentId: 'd1',
+        filename: 'DivyaPal-SDE2.pdf',
+        version: 1,
+        pageNumber: 1,
+        chunkIndex: 0,
+        content: 'DIVYA PAL — Software Developer with MERN stack experience.',
+        hasTable: false,
+        vectorScore: null,
+        ftsScore: 0.1,
+      },
+    ]);
+
+    assert.equal(ranked.length, 0);
+  });
+
   it('ranks candidates matching both vector and lexical signals highest', () => {
     const ranked = rankHybridCandidates('What is the Q2 revenue target?', [
       {

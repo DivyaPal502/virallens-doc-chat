@@ -37,6 +37,103 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderInlineMarkdown(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={idx} className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-800">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function renderFormattedMessage(content: string) {
+  const lines = content.split('\n');
+  const elements: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const nextLine = lines[i + 1] ?? '';
+
+    if (
+      line.trim().startsWith('|') &&
+      /^\|[\s\-|:]+\|$/.test(nextLine.trim())
+    ) {
+      const tableLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        tableLines.push(lines[i].trim());
+        i++;
+      }
+
+      const parseRow = (row: string) =>
+        row
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((cell) => cell.trim());
+
+      const headers = parseRow(tableLines[0]);
+      const bodyRows = tableLines.slice(2).map(parseRow);
+
+      elements.push(
+        <div
+          key={`table-${i}`}
+          className="my-2 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50"
+        >
+          <table className="w-full border-collapse text-left text-xs">
+            <thead className="bg-slate-100 text-slate-700">
+              <tr>
+                {headers.map((h, hIdx) => (
+                  <th key={hIdx} className="border-b border-slate-200 px-2.5 py-1.5 font-semibold">
+                    {renderInlineMarkdown(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row, rIdx) => (
+                <tr key={rIdx} className="border-b border-slate-100 last:border-b-0">
+                  {row.map((cell, cIdx) => (
+                    <td key={cIdx} className="px-2.5 py-1.5 text-slate-700">
+                      {renderInlineMarkdown(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    if (line.trim() === '') {
+      elements.push(<div key={`space-${i}`} className="h-2" />);
+    } else {
+      elements.push(
+        <p key={`line-${i}`} className="leading-relaxed">
+          {renderInlineMarkdown(line)}
+        </p>
+      );
+    }
+    i++;
+  }
+
+  return <div className="space-y-0.5">{elements}</div>;
+}
+
 const STARTER_PROMPTS = [
   'Summarize the key points and obligations across my documents.',
   'Extract key figures or metrics from the tables.',
@@ -644,7 +741,11 @@ export default function WorkspacePage() {
                               </div>
                             )}
 
-                            <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                            <div className="text-sm leading-relaxed">
+                              {msg.role === 'assistant'
+                                ? renderFormattedMessage(msg.content)
+                                : msg.content}
+                            </div>
 
                             {msg.role === 'assistant' && msg.citations.length > 0 && (
                               <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2.5">
